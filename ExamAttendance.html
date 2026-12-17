@@ -1,0 +1,1793 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ExamAttendance — Công cụ Điểm danh Ảnh thẻ &amp; Dàn trang In A4 (MVP)</title>
+  <!-- Tailwind CSS & SheetJS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --cols: 4;
+      --img-h: 154px;
+      --print-img-h: 40.5mm;
+      --card-pad: 6px;
+      --grid-gap: 8px;
+      --sbd-size: 12px;
+      --name-size: 10.5px;
+      --chk-size: 9.5px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      margin: 0;
+    }
+
+    /* Khung hiển thị tương đương chiều rộng khổ A4 */
+    .a4-preview-wrapper {
+      width: 100%;
+      max-width: 210mm;
+      margin: 0 auto;
+    }
+
+    /* Lưới thẻ thí sinh linh hoạt theo biến CSS */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+      gap: var(--grid-gap);
+    }
+
+    .candidate-card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: var(--card-pad);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .candidate-card:hover {
+      border-color: #1a365d;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+    }
+
+    .photo-box {
+      width: 100%;
+      height: var(--img-h);
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .photo-box img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    /* Trạng thái nút điểm danh trên màn hình */
+    .checkin-btn {
+      user-select: none;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .checkin-btn[data-checked="true"] {
+      background-color: #dcfce7;
+      border-color: #16a34a;
+      color: #166534;
+      font-weight: 700;
+    }
+
+    /* Cấu hình in khổ A4 chuẩn xác */
+    @page {
+      size: A4 portrait;
+      margin: 7mm;
+    }
+
+    @media print {
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+      }
+
+      .no-print,
+      .no-print * {
+        display: none !important;
+      }
+
+      .main-container {
+        padding: 0 !important;
+        margin: 0 !important;
+        max-width: none !important;
+      }
+
+      .a4-preview-wrapper {
+        max-width: none !important;
+        width: 100% !important;
+        margin: 0 !important;
+      }
+
+      .session-sheet {
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        page-break-after: always;
+        break-after: page;
+      }
+
+      .session-sheet:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+
+      .session-header {
+        margin-bottom: 3.5mm !important;
+        padding-bottom: 2mm !important;
+        border-bottom: 1.5px solid #0f172a !important;
+      }
+
+      .gallery-grid {
+        gap: 2.2mm !important;
+      }
+
+      .candidate-card {
+        border: 1px solid #94a3b8 !important;
+        border-radius: 4px !important;
+        padding: 1.4mm !important;
+        box-shadow: none !important;
+      }
+
+      .photo-box {
+        height: var(--print-img-h) !important;
+        border-radius: 3px !important;
+        border: 1px solid #cbd5e1 !important;
+        background: #ffffff !important;
+      }
+
+      .sbd-text {
+        color: #0f172a !important;
+      }
+
+      .name-text {
+        color: #000000 !important;
+      }
+
+      .checkin-btn {
+        background: #ffffff !important;
+        border: none !important;
+        border-top: 1px dashed #cbd5e1 !important;
+        border-radius: 0 !important;
+        color: #0f172a !important;
+        padding: 1.2mm 0 0 0 !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- ===================================================================== -->
+  <!-- TOP NAVIGATION BAR (Ẩn khi in)                                        -->
+  <!-- ===================================================================== -->
+  <header class="no-print bg-[#0f172a] text-white border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <!-- Logo & Title -->
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-lg bg-[#1a365d] border border-blue-400/30 flex items-center justify-center text-lg shadow-sm shrink-0">
+            🪪
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">ExamAttendance</span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                MVP Demo • Dữ liệu giả lập
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 hidden sm:block">
+              Công cụ Điểm danh Ảnh thẻ &amp; Dàn trang In A4
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Main Tabs -->
+      <nav class="flex items-center bg-slate-800/90 p-1 rounded-xl border border-slate-700 self-start lg:self-auto" aria-label="Điều hướng chính">
+        <button
+          id="tabDemoBtn"
+          type="button"
+          onclick="switchTab('demo')"
+          class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white shadow-sm transition cursor-pointer"
+        >
+          📸 Live Demo &amp; Công cụ
+        </button>
+        <button
+          id="tabCaseBtn"
+          type="button"
+          onclick="switchTab('case')"
+          class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer"
+        >
+          📄 Case Study &amp; Kiến trúc
+        </button>
+      </nav>
+
+      <!-- Privacy Badge -->
+      <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/70 border border-emerald-700/50 text-emerald-300 text-xs font-medium self-start lg:self-auto">
+        <span>🔒</span>
+        <span>100% Client-side (Không lưu dữ liệu lên server)</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- TOAST NOTIFICATION BANNER                                             -->
+  <!-- ===================================================================== -->
+  <div id="toastBanner" class="no-print hidden fixed bottom-4 right-4 z-50 max-w-md w-[calc(100%-2rem)]">
+    <div id="toastBox" class="rounded-xl px-4 py-3 text-xs sm:text-sm font-medium shadow-lg border flex items-center justify-between gap-3">
+      <span id="toastMessage"></span>
+      <button type="button" onclick="hideToast()" class="text-xs font-bold underline opacity-80 hover:opacity-100 cursor-pointer shrink-0">
+        Đóng
+      </button>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TAB 1: LIVE DEMO & CÔNG CỤ                                            -->
+  <!-- ===================================================================== -->
+  <div id="demoTabView" class="flex-1 flex flex-col">
+    <!-- Sticky Control Bar (Ẩn khi in) -->
+    <div class="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-2.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Download Sample Excel -->
+          <button
+            type="button"
+            onclick="downloadSampleExcel()"
+            class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>⬇️</span>
+            <span>Tải file Excel mẫu (.xlsx)</span>
+          </button>
+
+          <!-- Upload Excel / CSV -->
+          <input type="file" id="excelUploadInput" accept=".xlsx,.xls,.csv" class="hidden" />
+          <button
+            type="button"
+            onclick="document.getElementById('excelUploadInput').click()"
+            class="px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>📂</span>
+            <span>Nạp file Excel (.xlsx / .csv)</span>
+          </button>
+
+          <!-- Import from Public Google Drive / Google Sheets Link -->
+          <button
+            type="button"
+            onclick="openDriveImportModal()"
+            class="px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>🔗</span>
+            <span>Nhập link Google Drive</span>
+          </button>
+
+          <!-- Session Filter -->
+          <select
+            id="sessionFilter"
+            onchange="renderGallery()"
+            aria-label="Lọc theo ca thi"
+            class="bg-slate-50 text-slate-800 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="ALL">Tất cả 2 ca thi (40 TS)</option>
+          </select>
+
+          <!-- Grid Layout Selector -->
+          <select
+            id="gridLayoutSelect"
+            onchange="applyGridLayout()"
+            aria-label="Chọn bố cục lưới in A4"
+            class="bg-slate-50 text-slate-800 border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="4x4" selected>4×4 — 16 TS / trang A4 (Mặc định)</option>
+            <option value="4x5">4×5 — 20 TS / trang A4</option>
+            <option value="4x6">4×6 — 24 TS / trang A4 (1 trang/ca)</option>
+            <option value="3x3">3×3 — 9 TS / trang A4 (Ảnh cỡ lớn)</option>
+          </select>
+
+          <!-- Search Input -->
+          <div class="relative flex-1 min-w-[180px]">
+            <input
+              id="searchInput"
+              type="text"
+              oninput="renderGallery()"
+              placeholder="🔍 Tìm theo SBD hoặc Họ tên..."
+              class="w-full bg-slate-50 text-slate-800 border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <!-- Print Button -->
+          <button
+            type="button"
+            onclick="window.print()"
+            class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#1a365d] hover:bg-blue-900 text-white shadow-sm transition flex items-center gap-1.5 cursor-pointer ml-auto"
+          >
+            <span>🖨️</span>
+            <span>In A4 / Lưu PDF</span>
+          </button>
+        </div>
+
+        <!-- Live Stats Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
+          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <span class="inline-flex items-center gap-1 text-slate-600">
+              Tổng thí sinh: <strong id="statTotal" class="text-slate-900">40</strong>
+            </span>
+            <span class="text-slate-300">|</span>
+            <span class="inline-flex items-center gap-1 text-emerald-700">
+              Ảnh sẵn sàng: <strong id="statPhotos">36</strong>
+            </span>
+            <span class="text-slate-300">|</span>
+            <span class="inline-flex items-center gap-1 text-blue-800">
+              Đã điểm danh: <strong id="statChecked">0</strong>/<span id="statCheckedTotal">40</span>
+            </span>
+          </div>
+
+          <div class="flex items-center gap-3 flex-1 max-w-xs justify-end">
+            <div class="w-28 sm:w-36 h-2 bg-slate-200 rounded-full overflow-hidden">
+              <div id="checkinProgressBar" class="h-full bg-emerald-600 transition-all duration-200" style="width: 0%;"></div>
+            </div>
+            <button
+              type="button"
+              onclick="resetAttendance()"
+              class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 transition cursor-pointer shrink-0"
+            >
+              Reset điểm danh
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Gallery Area -->
+    <main class="main-container flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-5 space-y-5">
+      <!-- Reviewer Quick Guide Banner -->
+      <div class="no-print a4-preview-wrapper bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-xs text-blue-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <strong class="text-blue-900">Gợi ý kiểm thử nhanh cho Portfolio:</strong>
+          Bấm <strong>⬇️ Tải file Excel mẫu (.xlsx)</strong> rồi nạp ngược lại qua nút <strong>📂 Nạp file Excel</strong> để kiểm tra cơ chế bóc tách hyperlink ẩn, hoặc thử bấm <strong>🖨️ In A4 / Lưu PDF</strong> để xem bản dàn trang in chuẩn 4×4.
+        </div>
+        <button
+          type="button"
+          onclick="restoreDefaultDemo()"
+          class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-blue-100 text-blue-900 border border-blue-300 font-semibold shrink-0 transition cursor-pointer self-start sm:self-auto"
+        >
+          ↺ Khôi phục dữ liệu mẫu
+        </button>
+      </div>
+
+      <!-- Rendered A4 Sheets -->
+      <div id="galleryContainer" class="space-y-6"></div>
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TAB 2: CASE STUDY & KIẾN TRÚC (PORTFOLIO)                             -->
+  <!-- ===================================================================== -->
+  <main id="caseTabView" class="no-print hidden flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 py-8 space-y-6">
+    <!-- Header Card -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+      <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-6">
+        <div class="space-y-3 max-w-2xl">
+          <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-[#1a365d] border border-slate-200">
+            Portfolio Case Study • Operations Tooling
+          </span>
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            ExamAttendance — Tự động hóa Điểm danh Ảnh thẻ &amp; Dàn trang In A4
+          </h1>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+            Ứng dụng web xử lý trực tiếp trên trình duyệt giúp chuyển đổi danh sách thí sinh từ Excel/Google Sheets thành lưới ảnh thẻ chuẩn in A4, giải quyết bài toán mất hyperlink ẩn và rút ngắn thời gian chuẩn bị tài liệu phòng thi.
+          </p>
+        </div>
+
+        <div class="bg-[#0f172a] text-white rounded-xl p-5 md:w-64 shrink-0 space-y-3">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-blue-300">Thông số dự án gốc</div>
+          <div class="space-y-2 text-xs">
+            <div class="flex justify-between border-b border-slate-800 pb-1.5">
+              <span class="text-slate-400">Quy mô thực tế</span>
+              <span class="font-bold">79 TS / 4 ca thi</span>
+            </div>
+            <div class="flex justify-between border-b border-slate-800 pb-1.5">
+              <span class="text-slate-400">Thời gian thủ công</span>
+              <span class="font-bold text-amber-300">45–60 phút/đợt</span>
+            </div>
+            <div class="flex justify-between border-b border-slate-800 pb-1.5">
+              <span class="text-slate-400">Bố cục in A4</span>
+              <span class="font-bold text-emerald-300">4×4 (16 TS/trang)</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-400">Kiến trúc</span>
+              <span class="font-bold">100% Client-side</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onclick="switchTab('demo')"
+            class="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition cursor-pointer"
+          >
+            Trải nghiệm Live Demo →
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1. Bài toán thực tế & 2. Giải pháp kỹ thuật -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <section class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3">
+        <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 flex items-center justify-center text-xs font-extrabold">1</span>
+          <span>Bài toán thực tế</span>
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed">
+          Quy trình điểm danh ảnh thẻ cho các kỳ thi thử/khảo thí (quy mô thực tế <strong>79 thí sinh / 4 ca thi</strong>) thường gặp 3 nút thắt vận hành chính:
+        </p>
+        <ul class="space-y-2 text-sm text-slate-600 list-disc pl-5 leading-relaxed">
+          <li>Ảnh chân dung thí sinh nằm rải rác trên Google Drive thay vì được gom sẵn thành tệp in.</li>
+          <li>File Excel/Google Sheets bị mất đường link ẩn (hyperlink / Smart Chip) khi xuất sang định dạng CSV thông thường.</li>
+          <li>Việc tải từng ảnh và chèn thủ công vào Word để dàn trang in khổ A4 tốn từ <strong>45–60 phút</strong> mỗi đợt thi và dễ sai lệch SBD.</li>
+        </ul>
+      </section>
+
+      <section class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3">
+        <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center text-xs font-extrabold">2</span>
+          <span>Giải pháp kỹ thuật</span>
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed">
+          Xây dựng ứng dụng web chạy hoàn toàn phía trình duyệt (<strong>Client-side Single Page App</strong>) không cần cài đặt phần mềm:
+        </p>
+        <ul class="space-y-2 text-sm text-slate-600 list-disc pl-5 leading-relaxed">
+          <li>Tích hợp thư viện <strong>SheetJS</strong> để đọc trực tiếp cấu trúc XML của file <code>.xlsx</code>, bóc tách chính xác hyperlink ẩn (<code>cell.l.Target</code>) lẫn công thức <code>=HYPERLINK()</code>.</li>
+          <li>Tự động chuẩn hóa URL ảnh Google Drive thành đường dẫn hiển thị trực tiếp và giữ đúng tỷ lệ ảnh thẻ (<code>object-fit: contain</code>).</li>
+          <li>Dàn trang in A4 tự động bằng <strong>CSS Grid</strong> kết hợp <strong><code>@media print</code></strong> (ngắt trang theo từng ca thi, ẩn toàn bộ thanh công cụ khi in).</li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- 3. Kiến trúc & Bảo mật dữ liệu (Data Privacy) -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+      <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+        <span class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center text-xs font-extrabold">3</span>
+        <span>Kiến trúc &amp; Bảo mật dữ liệu (Data Privacy)</span>
+      </h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
+          <div class="text-xs font-bold uppercase tracking-wide text-emerald-800">100% Client-side (Zero-backend)</div>
+          <p class="text-sm text-slate-600 leading-relaxed">
+            File danh sách thí sinh được đọc và xử lý trực tiếp trên bộ nhớ RAM của trình duyệt thông qua <code>FileReader</code> và <code>SheetJS</code>. Không có bất kỳ dữ liệu cá nhân (PII) nào được gửi lên máy chủ bên thứ ba.
+          </p>
+        </div>
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
+          <div class="text-xs font-bold uppercase tracking-wide text-blue-800">Sanitized Demo Data</div>
+          <p class="text-sm text-slate-600 leading-relaxed">
+            Phiên bản MVP này sử dụng hoàn toàn tên thí sinh giả lập và ảnh chân dung SVG tạo động tại trình duyệt để phục vụ mục đích trưng bày portfolio, đảm bảo an toàn thông tin tuyệt đối và không bao giờ gặp lỗi chết link ảnh.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Xử lý ngoại lệ & 5. Công nghệ sử dụng -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <section class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3">
+        <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center text-xs font-extrabold">4</span>
+          <span>Xử lý ngoại lệ (Edge Cases)</span>
+        </h2>
+        <ul class="space-y-2 text-sm text-slate-600 list-disc pl-5 leading-relaxed">
+          <li><strong>Ô trống (chưa nộp ảnh):</strong> Hiển thị khung trạng thái rõ ràng để giám thị dễ nhận biết khi rà soát trước giờ thi.</li>
+          <li><strong>Link thư mục Google Drive:</strong> Tự động phân biệt <code>/folders/</code> với <code>/file/d/</code> và hiển thị cảnh báo phù hợp thay vì khung ảnh vỡ.</li>
+          <li><strong>Bổ sung khẩn cấp trước giờ in:</strong> Mỗi thẻ đều có nút chọn ảnh trực tiếp từ máy tính hoặc dán link ảnh mới mà không cần sửa lại file Excel.</li>
+        </ul>
+      </section>
+
+      <section class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3">
+        <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center text-xs font-extrabold">5</span>
+          <span>Công nghệ sử dụng</span>
+        </h2>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <span class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">HTML5</span>
+          <span class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">CSS3 (CSS Grid &amp; @media print)</span>
+          <span class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">Tailwind CSS</span>
+          <span class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">Vanilla JavaScript (ES6+)</span>
+          <span class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">SheetJS (xlsx)</span>
+          <span class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200">SVG Data URI Generator</span>
+        </div>
+        <p class="text-xs text-slate-500 leading-relaxed pt-2">
+          Thiết kế theo hướng tối giản phụ thuộc (minimal dependencies), đóng gói gọn trong một tệp HTML duy nhất để dễ dàng lưu trữ nội bộ hoặc triển khai tĩnh trên GitHub Pages / Vercel.
+        </p>
+      </section>
+    </div>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- CUSTOM MODAL FOR PASTING IMAGE / DRIVE LINK (NO NATIVE PROMPT/ALERT)  -->
+  <!-- ===================================================================== -->
+  <div id="linkModal" class="no-print hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Gắn link ảnh cho thí sinh</h3>
+          <p id="linkModalSubtitle" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button type="button" onclick="closeLinkModal()" class="text-slate-400 hover:text-slate-700 text-lg leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="linkModalInput" class="block text-xs font-semibold text-slate-700">
+          Đường dẫn Google Drive hoặc URL ảnh trực tiếp
+        </label>
+        <input
+          id="linkModalInput"
+          type="text"
+          placeholder="https://drive.google.com/file/d/... hoặc https://..."
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <p class="text-[11px] text-slate-500">
+          Để trống và bấm Lưu nếu muốn đặt lại trạng thái "Chưa nộp ảnh thẻ".
+        </p>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button
+          type="button"
+          onclick="closeLinkModal()"
+          class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+        >
+          Hủy
+        </button>
+        <button
+          type="button"
+          onclick="saveLinkModal()"
+          class="px-4 py-2 rounded-lg text-xs font-semibold bg-[#1a365d] hover:bg-blue-900 text-white transition cursor-pointer"
+        >
+          Lưu link ảnh
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL FOR IMPORTING PUBLIC GOOGLE SHEETS / GOOGLE DRIVE LINK          -->
+  <!-- ===================================================================== -->
+  <div id="driveImportModal" class="no-print hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Nhập link Google Drive</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Tự động điền dữ liệu ca thi và tải ảnh thẻ thí sinh</p>
+        </div>
+        <button type="button" onclick="closeDriveImportModal()" class="text-slate-400 hover:text-slate-700 text-lg leading-none cursor-pointer">&times;</button>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="driveLinkInput" class="block text-xs font-semibold text-slate-700">
+          Link Google Sheets hoặc Google Drive công khai
+        </label>
+        <input
+          id="driveLinkInput"
+          type="url"
+          onkeydown="if (event.key === 'Enter') { event.preventDefault(); importFromGoogleDriveLink(); }"
+          placeholder="https://docs.google.com/spreadsheets/d/..."
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+        <p class="text-[11px] text-slate-500">
+          Lưu ý: File cần bật chia sẻ ở chế độ <strong>"Bất kỳ ai có đường liên kết đều có thể xem (Viewer)"</strong>.
+        </p>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button
+          id="driveImportCancelBtn"
+          type="button"
+          onclick="closeDriveImportModal()"
+          class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+        >
+          Hủy
+        </button>
+        <button
+          id="driveImportSubmitBtn"
+          type="button"
+          onclick="importFromGoogleDriveLink()"
+          class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer flex items-center gap-1.5"
+        >
+          <span>Tải dữ liệu</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. SYNTHETIC AVATAR GENERATOR (CLEAN STUDIO SVG DATA URIS)
+    // =========================================================================
+    function generateStudioAvatarUri(seedIndex, genderHint) {
+      const studioBgs = [
+        ["#e0f2fe", "#bae6fd"], // Soft studio blue
+        ["#f1f5f9", "#e2e8f0"], // Soft studio gray
+        ["#fef3c7", "#fde68a"], // Warm cream
+        ["#e0e7ff", "#c7d2fe"], // Soft indigo tint
+        ["#ecfdf5", "#d1fae5"]  // Soft mint studio
+      ];
+      const skinTones = ["#f6d0b1", "#f1c29b", "#e8b48a", "#f4cbb0", "#e6af84"];
+      const shirtColors = ["#1e3a8a", "#0f766e", "#334155", "#4338ca", "#1d4ed8", "#475569", "#0369a1", "#6d28d9"];
+      const hairColors = ["#1e293b", "#27272a", "#3f2e21", "#1c1917"];
+
+      const bg = studioBgs[seedIndex % studioBgs.length];
+      const skin = skinTones[seedIndex % skinTones.length];
+      const shirt = shirtColors[(seedIndex * 3) % shirtColors.length];
+      const hair = hairColors[(seedIndex * 5) % hairColors.length];
+      const hasGlasses = seedIndex % 3 === 0;
+      const isFemale = genderHint === "F";
+
+      // Subtle hair silhouette variation
+      const backHair = isFemale
+        ? `<path d="M54 64 C50 96, 52 126, 60 134 L120 134 C128 126, 130 96, 126 64 Z" fill="${hair}" />`
+        : "";
+
+      const topHair = isFemale
+        ? `<path d="M54 68 C54 36, 126 36, 126 68 C122 54, 108 48, 90 48 C72 48, 58 54, 54 68 Z" fill="${hair}" />`
+        : `<path d="M56 66 C56 38, 124 38, 124 66 C118 52, 105 49, 90 49 C75 49, 62 52, 56 66 Z" fill="${hair}" />`;
+
+      const glassesSvg = hasGlasses
+        ? `<g stroke="#1e293b" stroke-width="2" fill="rgba(255,255,255,0.22)">
+             <rect x="66" y="70" width="19" height="12" rx="4" />
+             <rect x="95" y="70" width="19" height="12" rx="4" />
+             <line x1="85" y1="76" x2="95" y2="76" />
+           </g>`
+        : "";
+
+      const collarSvg = isFemale
+        ? `<path d="M74 128 Q90 144 106 128 L102 124 Q90 134 78 124 Z" fill="#ffffff" opacity="0.92" />`
+        : `<polygon points="75,126 90,145 105,126 98,124 90,136 82,124" fill="#ffffff" opacity="0.95" />`;
+
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 220" width="180" height="220">
+          <defs>
+            <linearGradient id="bg_${seedIndex}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${bg[0]}" />
+              <stop offset="100%" stop-color="${bg[1]}" />
+            </linearGradient>
+            <radialGradient id="light_${seedIndex}" cx="50%" cy="35%" r="55%">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45" />
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <rect width="180" height="220" fill="url(#bg_${seedIndex})" />
+          <rect width="180" height="220" fill="url(#light_${seedIndex})" />
+          ${backHair}
+          <!-- Shoulders & Shirt -->
+          <path d="M26 220 C28 162, 52 132, 90 132 C128 132, 152 162, 154 220 Z" fill="${shirt}" />
+          <!-- Neck -->
+          <rect x="78" y="106" width="24" height="28" rx="10" fill="${skin}" />
+          <path d="M78 112 Q90 120 102 112 L102 118 Q90 125 78 118 Z" fill="rgba(0,0,0,0.08)" />
+          ${collarSvg}
+          <!-- Ears -->
+          <circle cx="57" cy="79" r="6" fill="${skin}" />
+          <circle cx="123" cy="79" r="6" fill="${skin}" />
+          <!-- Face -->
+          <rect x="59" y="46" width="62" height="72" rx="30" fill="${skin}" />
+          ${topHair}
+          <!-- Eyes -->
+          <circle cx="76" cy="76" r="2.7" fill="#1e293b" />
+          <circle cx="104" cy="76" r="2.7" fill="#1e293b" />
+          <!-- Subtle eyebrows -->
+          <path d="M69 69 Q76 66 82 69" stroke="${hair}" stroke-width="1.8" fill="none" stroke-linecap="round" />
+          <path d="M98 69 Q104 66 111 69" stroke="${hair}" stroke-width="1.8" fill="none" stroke-linecap="round" />
+          ${glassesSvg}
+          <!-- Gentle smile -->
+          <path d="M81 97 Q90 103 99 97" stroke="#9a5b46" stroke-width="2" fill="none" stroke-linecap="round" />
+        </svg>
+      `.trim();
+
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    }
+
+    // =========================================================================
+    // 2. PRELOADED 100% SYNTHETIC DATASET (2 SESSIONS, 40 CANDIDATES)
+    // =========================================================================
+    function buildSyntheticDataset() {
+      const morningList = [
+        { sbd: "01", name: "NGUYỄN MINH AN", g: "F" },
+        { sbd: "02", name: "TRẦN QUỐC BẢO", g: "M" },
+        { sbd: "03", name: "LÊ THẢO CHI", g: "F" },
+        { sbd: "04", name: "PHẠM HOÀNG DŨNG", g: "M" },
+        { sbd: "05", name: "VŨ NGỌC HÀ", g: "F" },
+        { sbd: "06", name: "ĐẶNG GIA HUY", g: "M" },
+        { sbd: "07", name: "BÙI KHÁNH LINH", g: "F", status: "missing" },
+        { sbd: "08", name: "ĐỖ TUẤN KIỆT", g: "M" },
+        { sbd: "09", name: "HOÀNG PHƯƠNG MAI", g: "F" },
+        { sbd: "10", name: "NGÔ ĐỨC NAM", g: "M" },
+        { sbd: "11", name: "DƯƠNG THANH NGÂN", g: "F" },
+        { sbd: "12", name: "LÝ QUANG MINH", g: "M", status: "folder", folderUrl: "https://drive.google.com/drive/folders/demo-folder-sbd12" },
+        { sbd: "13", name: "TRỊNH HỒNG NHUNG", g: "F" },
+        { sbd: "14", name: "VÕ TẤN PHÁT", g: "M" },
+        { sbd: "15", name: "CHU BẢO QUYÊN", g: "F" },
+        { sbd: "16", name: "TẠ MINH SƠN", g: "M" }
+      ];
+
+      const afternoonList = [
+        { sbd: "01", name: "PHAN ANH THƯ", g: "F" },
+        { sbd: "02", name: "HỒ NHẬT TIẾN", g: "M" },
+        { sbd: "03", name: "MAI THU TRANG", g: "F" },
+        { sbd: "04", name: "LÂM TRUNG HIẾU", g: "M" },
+        { sbd: "05", name: "ĐINH NGỌC UYÊN", g: "F" },
+        { sbd: "06", name: "TRƯƠNG VĂN VIỆT", g: "M" },
+        { sbd: "07", name: "CAO KHÁNH VY", g: "F" },
+        { sbd: "08", name: "LƯƠNG HOÀNG YÊN", g: "M" },
+        { sbd: "09", name: "NGUYỄN CẨM TÚ", g: "F" },
+        { sbd: "10", name: "TRẦN ĐĂNG KHOA", g: "M" },
+        { sbd: "11", name: "LÊ DIỆU HƯƠNG", g: "F" },
+        { sbd: "12", name: "PHẠM NHẬT LONG", g: "M" },
+        { sbd: "13", name: "VŨ HÀ PHƯƠNG", g: "F" },
+        { sbd: "14", name: "ĐẶNG THÁI BÌNH", g: "M" },
+        { sbd: "15", name: "BÙI NGỌC DIỆP", g: "F", status: "missing" },
+        { sbd: "16", name: "ĐỖ GIA KHÁNH", g: "M" },
+        { sbd: "17", name: "HOÀNG KIM OANH", g: "F" },
+        { sbd: "18", name: "NGÔ THANH TÙNG", g: "M" },
+        { sbd: "19", name: "DƯƠNG MỸ HẠNH", g: "F", status: "hidden_link", rawText: "Duong_My_Hanh_Avatar.jpg" },
+        { sbd: "20", name: "LÝ HỮU NGHĨA", g: "M" },
+        { sbd: "21", name: "TRỊNH BÍCH NGỌC", g: "F" },
+        { sbd: "22", name: "VÕ ĐỨC THỊNH", g: "M" },
+        { sbd: "23", name: "CHU LAN ANH", g: "F" },
+        { sbd: "24", name: "TẠ QUỐC CƯỜNG", g: "M" }
+      ];
+
+      const mapCandidates = (list, seedOffset) =>
+        list.map((item, idx) => {
+          const status = item.status || "ok";
+          return {
+            sbd: item.sbd,
+            name: item.name,
+            gender: item.g,
+            status,
+            avatarUri: status === "ok" ? generateStudioAvatarUri(seedOffset + idx, item.g) : "",
+            fileId: "",
+            folderUrl: item.folderUrl || "",
+            rawText: item.rawText || "",
+            present: false
+          };
+        });
+
+      return [
+        {
+          id: "CA_1_SANG",
+          title: "CA 1: SÁNG THỨ 7 — 08:00 - 11:30",
+          shortLabel: "Ca 1: Sáng Thứ 7",
+          candidates: mapCandidates(morningList, 1)
+        },
+        {
+          id: "CA_2_CHIEU",
+          title: "CA 2: CHIỀU THỨ 7 — 13:30 - 17:00",
+          shortLabel: "Ca 2: Chiều Thứ 7",
+          candidates: mapCandidates(afternoonList, 20)
+        }
+      ];
+    }
+
+    const GRID_LAYOUTS = {
+      "4x4": { cols: 4, imgH: "154px", printImgH: "40.5mm", sbd: "12px", name: "10.5px", chk: "9.5px", pad: "6px", gap: "8px" },
+      "4x5": { cols: 4, imgH: "120px", printImgH: "30.5mm", sbd: "11px", name: "9.5px",  chk: "8.5px", pad: "5px", gap: "6px" },
+      "4x6": { cols: 4, imgH: "95px",  printImgH: "23.5mm", sbd: "10px", name: "8.5px",  chk: "8px",   pad: "4px", gap: "5px" },
+      "3x3": { cols: 3, imgH: "208px", printImgH: "57mm",   sbd: "13.5px", name: "12px", chk: "10.5px", pad: "8px", gap: "10px" }
+    };
+
+    const PROBE_TAB_NAMES = [
+      "Session AM",
+      "Session PM",
+      "Session AM (16 TS)",
+      "Session PM (24 TS)",
+      "21/11/2026 (AM)",
+      "21/11/2026 (PM)",
+      "22/11/2026 (AM)",
+      "22/11/2026 (PM)",
+      "Ca Sang (16 TS)",
+      "Ca Chieu (24 TS)",
+      "Ca 1",
+      "Ca 2",
+      "Danh sách"
+    ];
+
+    // =========================================================================
+    // 3. STATE MANAGEMENT
+    // =========================================================================
+    let sessions = buildSyntheticDataset();
+    let activeModalTarget = null;
+    let toastTimer = null;
+
+    // =========================================================================
+    // 4. NAVIGATION, TOAST & MODAL HELPERS
+    // =========================================================================
+    function switchTab(tab) {
+      const demoView = document.getElementById("demoTabView");
+      const caseView = document.getElementById("caseTabView");
+      const demoBtn = document.getElementById("tabDemoBtn");
+      const caseBtn = document.getElementById("tabCaseBtn");
+
+      if (tab === "case") {
+        demoView.classList.add("hidden");
+        caseView.classList.remove("hidden");
+        caseBtn.className = "px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white shadow-sm transition cursor-pointer";
+        demoBtn.className = "px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer";
+      } else {
+        caseView.classList.add("hidden");
+        demoView.classList.remove("hidden");
+        demoBtn.className = "px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white shadow-sm transition cursor-pointer";
+        caseBtn.className = "px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer";
+      }
+    }
+
+    function showToast(message, tone = "info") {
+      const banner = document.getElementById("toastBanner");
+      const box = document.getElementById("toastBox");
+      const msg = document.getElementById("toastMessage");
+
+      const styles = {
+        info: "bg-slate-900 text-white border-slate-700",
+        success: "bg-emerald-900 text-emerald-50 border-emerald-700",
+        warning: "bg-amber-900 text-amber-50 border-amber-700"
+      };
+
+      box.className = `rounded-xl px-4 py-3 text-xs sm:text-sm font-medium shadow-lg border flex items-center justify-between gap-3 ${styles[tone] || styles.info}`;
+      msg.textContent = message;
+      banner.classList.remove("hidden");
+
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(hideToast, 4500);
+    }
+
+    function hideToast() {
+      document.getElementById("toastBanner").classList.add("hidden");
+    }
+
+    function openLinkModal(sessionId, candidateIdx) {
+      const s = sessions.find(x => x.id === sessionId);
+      if (!s || !s.candidates[candidateIdx]) return;
+      const cand = s.candidates[candidateIdx];
+
+      activeModalTarget = { sessionId, candidateIdx };
+      document.getElementById("linkModalSubtitle").textContent = `SBD ${cand.sbd} — ${cand.name}`;
+      const existingUrl = cand.fileId
+        ? `https://drive.google.com/file/d/${cand.fileId}/view`
+        : (cand.folderUrl || (cand.avatarUri && cand.avatarUri.startsWith("http") ? cand.avatarUri : ""));
+      document.getElementById("linkModalInput").value = existingUrl;
+      document.getElementById("linkModal").classList.remove("hidden");
+      setTimeout(() => document.getElementById("linkModalInput").focus(), 50);
+    }
+
+    function closeLinkModal() {
+      activeModalTarget = null;
+      document.getElementById("linkModal").classList.add("hidden");
+    }
+
+    function saveLinkModal() {
+      if (!activeModalTarget) return;
+      const { sessionId, candidateIdx } = activeModalTarget;
+      const s = sessions.find(x => x.id === sessionId);
+      if (!s || !s.candidates[candidateIdx]) return;
+
+      const cand = s.candidates[candidateIdx];
+      const url = document.getElementById("linkModalInput").value.trim();
+
+      if (!url) {
+        cand.avatarUri = "";
+        cand.fileId = "";
+        cand.folderUrl = "";
+        cand.status = "missing";
+        closeLinkModal();
+        renderGallery();
+        showToast(`Đã đặt lại trạng thái chưa có ảnh cho SBD ${cand.sbd}.`, "info");
+        return;
+      }
+
+      const driveId = extractDriveId(url);
+      if (driveId) {
+        cand.fileId = driveId;
+        cand.avatarUri = "";
+        cand.folderUrl = "";
+        cand.status = "ok";
+      } else if (/\/folders\//.test(url)) {
+        cand.fileId = "";
+        cand.avatarUri = "";
+        cand.folderUrl = url;
+        cand.status = "folder";
+      } else if (/^https?:\/\//i.test(url)) {
+        cand.fileId = "";
+        cand.folderUrl = "";
+        cand.avatarUri = url;
+        cand.status = "ok";
+      } else {
+        showToast("URL không hợp lệ. Vui lòng nhập link bắt đầu bằng https://", "warning");
+        return;
+      }
+
+      closeLinkModal();
+      renderGallery();
+      showToast(`Đã cập nhật link ảnh cho SBD ${cand.sbd} — ${cand.name}.`, "success");
+    }
+
+    function openDriveImportModal() {
+      document.getElementById("driveImportModal").classList.remove("hidden");
+      setTimeout(() => document.getElementById("driveLinkInput").focus(), 50);
+    }
+
+    function closeDriveImportModal() {
+      document.getElementById("driveImportModal").classList.add("hidden");
+    }
+
+    // =========================================================================
+    // 5. NORMALIZATION, STRICT COLUMN MAPPING & DRIVE ID EXTRACTION
+    // =========================================================================
+    function cleanSessionLabel(rawLabel) {
+      return String(rawLabel || "")
+        .replace(/\s*\(\s*\d+\s*TS\s*\)\s*/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function normalizeHeader(str) {
+      return String(str || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/gi, "d")
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function extractDriveId(url) {
+      if (!url) return "";
+      const s = String(url).trim();
+      if (/\/folders\//i.test(s)) return "";
+      const m =
+        s.match(/\/file\/d\/([a-zA-Z0-9_-]{15,})/) ||
+        s.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{15,})/) ||
+        s.match(/\/d\/([a-zA-Z0-9_-]{15,})/) ||
+        s.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+      return m ? m[1] : "";
+    }
+
+    /**
+     * Ánh xạ cột nghiêm ngặt cho cả Google Sheets JSONP và file Excel/CSV:
+     * - SBD: sbd, so bao danh
+     * - Ho ten: ho ten, ho va ten, thi sinh, full name, name
+     * - Link anh: CHỈ khớp anh, photo, image, avatar, hinh, chan dung
+     *             và LOẠI TRỪ tuyệt đối zoom, meet, email, mail, password, mat khau, username, ghi chu, sdt, phone
+     */
+    function detectStrictColumns(headers) {
+      let colSbd = -1;
+      let colName = -1;
+      let colLink = -1;
+
+      const excludedLinkTokens = [
+        "zoom", "meet", "email", "mail", "password", "mat khau", "username", "ghi chu", "sdt", "phone"
+      ];
+      const photoTokens = ["anh", "photo", "image", "avatar", "hinh", "chan dung"];
+
+      headers.forEach((rawHeader, idx) => {
+        const h = normalizeHeader(rawHeader);
+        if (!h) return;
+
+        if (colSbd === -1 && (h === "sbd" || h.includes("so bao danh"))) {
+          colSbd = idx;
+        }
+
+        if (
+          colName === -1 &&
+          !h.includes("username") &&
+          !h.includes("file") &&
+          (h === "ho ten" || h === "ho va ten" || h.includes("ho ten") || h.includes("ho va ten") || h.includes("thi sinh") || h === "full name" || h === "name")
+        ) {
+          colName = idx;
+        }
+
+        if (colLink === -1) {
+          const isExcluded = excludedLinkTokens.some(tok => h.includes(tok));
+          const isPhotoCol = photoTokens.some(tok => h.includes(tok));
+          if (!isExcluded && isPhotoCol) {
+            colLink = idx;
+          }
+        }
+      });
+
+      return { colSbd, colName, colLink };
+    }
+
+    function classifyPhotoValue(targetUrl, displayText) {
+      const effectiveUrl = String(targetUrl || displayText || "").trim();
+      const cleanDisplay = String(displayText || "").trim();
+
+      if (!effectiveUrl || /^\[?\s*(chua co anh|chưa có ảnh|empty|none|null|n\/a|-)\s*\]?$/i.test(effectiveUrl)) {
+        return { status: "missing", avatarUri: "", fileId: "", folderUrl: "", rawText: "" };
+      }
+
+      const demoMatch = effectiveUrl.match(/demo\.examattendance\.local\/avatar\/(\d+)\/([MF])/i);
+      if (demoMatch) {
+        return {
+          status: "ok",
+          avatarUri: generateStudioAvatarUri(parseInt(demoMatch[1], 10), demoMatch[2].toUpperCase()),
+          fileId: "",
+          folderUrl: "",
+          rawText: cleanDisplay
+        };
+      }
+
+      if (/\/drive\/folders\//i.test(effectiveUrl) || /\/folders\//i.test(effectiveUrl)) {
+        return { status: "folder", avatarUri: "", fileId: "", folderUrl: effectiveUrl, rawText: cleanDisplay };
+      }
+
+      const driveId = extractDriveId(effectiveUrl);
+      if (driveId) {
+        return { status: "ok", avatarUri: "", fileId: driveId, folderUrl: "", rawText: cleanDisplay };
+      }
+
+      if (/^https?:\/\//i.test(effectiveUrl)) {
+        return { status: "ok", avatarUri: effectiveUrl, fileId: "", folderUrl: "", rawText: cleanDisplay };
+      }
+
+      return { status: "hidden_link", avatarUri: "", fileId: "", folderUrl: "", rawText: cleanDisplay };
+    }
+
+    function handleDriveImgFallback(imgEl, fileId) {
+      const step = parseInt(imgEl.dataset.fb || "0", 10);
+      if (step === 0) {
+        imgEl.dataset.fb = "1";
+        imgEl.src = `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1000`;
+      } else if (step === 1) {
+        imgEl.dataset.fb = "2";
+        imgEl.src = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`;
+      } else {
+        imgEl.outerHTML = `<div class="p-2 text-center text-[10px] text-slate-500">Không tải được ảnh Drive</div>`;
+      }
+    }
+
+    // =========================================================================
+    // 6. RENDERING, FILTERING & STATS
+    // =========================================================================
+    function applyGridLayout() {
+      const key = document.getElementById("gridLayoutSelect").value;
+      const cfg = GRID_LAYOUTS[key] || GRID_LAYOUTS["4x4"];
+      const root = document.documentElement.style;
+      root.setProperty("--cols", cfg.cols);
+      root.setProperty("--img-h", cfg.imgH);
+      root.setProperty("--print-img-h", cfg.printImgH);
+      root.setProperty("--sbd-size", cfg.sbd);
+      root.setProperty("--name-size", cfg.name);
+      root.setProperty("--chk-size", cfg.chk);
+      root.setProperty("--card-pad", cfg.pad);
+      root.setProperty("--grid-gap", cfg.gap);
+    }
+
+    function populateSessionDropdown() {
+      const select = document.getElementById("sessionFilter");
+      const prev = select.value || "ALL";
+      select.innerHTML = "";
+
+      const total = sessions.reduce((acc, s) => acc + s.candidates.length, 0);
+      const optAll = document.createElement("option");
+      optAll.value = "ALL";
+      optAll.textContent = `Tất cả ${sessions.length} ca thi (${total} TS)`;
+      select.appendChild(optAll);
+
+      sessions.forEach(s => {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        const baseName = cleanSessionLabel(s.shortLabel || s.title);
+        opt.textContent = `${baseName} (${s.candidates.length} TS)`;
+        select.appendChild(opt);
+      });
+
+      const hasPrev = Array.from(select.options).some(o => o.value === prev);
+      select.value = hasPrev ? prev : "ALL";
+    }
+
+    function hasPhotoReady(cand) {
+      return Boolean(cand.avatarUri || cand.fileId);
+    }
+
+    function renderGallery() {
+      const selectedSession = document.getElementById("sessionFilter").value;
+      const query = document.getElementById("searchInput").value.trim().toLowerCase();
+      const container = document.getElementById("galleryContainer");
+      container.innerHTML = "";
+
+      const filteredSessions = sessions.filter(s => selectedSession === "ALL" || s.id === selectedSession);
+
+      let totalCount = 0;
+      let photoCount = 0;
+      let checkedCount = 0;
+
+      filteredSessions.forEach(session => {
+        const matchedCandidates = session.candidates.filter(c => {
+          if (!query) return true;
+          return (
+            String(c.sbd).toLowerCase().includes(query) ||
+            String(c.name).toLowerCase().includes(query)
+          );
+        });
+
+        const sheet = document.createElement("section");
+        sheet.className = "session-sheet a4-preview-wrapper bg-white border border-slate-200 rounded-2xl p-5 sm:p-7 shadow-sm";
+
+        sheet.innerHTML = `
+          <div class="session-header text-center mb-4 pb-3 border-b-2 border-[#1a365d]">
+            <h2 class="text-sm sm:text-base font-extrabold uppercase tracking-wide text-[#1a365d]">
+              DANH SÁCH ĐIỂM DANH ẢNH THẺ — ${escapeHtml(cleanSessionLabel(session.shortLabel || session.title).toUpperCase())} (${session.candidates.length} TS)
+            </h2>
+            <p class="text-[11px] text-slate-500 mt-1">
+              Hiển thị: <strong>${matchedCandidates.length}/${session.candidates.length}</strong> thí sinh
+            </p>
+          </div>
+          <div class="gallery-grid"></div>
+        `;
+
+        const grid = sheet.querySelector(".gallery-grid");
+
+        if (matchedCandidates.length === 0) {
+          grid.outerHTML = `
+            <div class="py-10 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300">
+              Không tìm thấy thí sinh khớp với từ khóa "${escapeHtml(query)}".
+            </div>
+          `;
+          container.appendChild(sheet);
+          return;
+        }
+
+        matchedCandidates.forEach(cand => {
+          const origIdx = session.candidates.indexOf(cand);
+          totalCount++;
+          if (hasPhotoReady(cand)) photoCount++;
+          if (cand.present) checkedCount++;
+
+          let mediaHtml = "";
+          if (cand.avatarUri) {
+            mediaHtml = `<img src="${escapeHtml(cand.avatarUri)}" alt="Ảnh thẻ ${escapeHtml(cand.name)}" referrerpolicy="no-referrer" />`;
+          } else if (cand.fileId) {
+            const direct = `https://lh3.googleusercontent.com/d/${encodeURIComponent(cand.fileId)}=w1000`;
+            mediaHtml = `
+              <img
+                src="${direct}"
+                alt="Ảnh thẻ ${escapeHtml(cand.name)}"
+                referrerpolicy="no-referrer"
+                data-fb="0"
+                onerror="handleDriveImgFallback(this, '${escapeHtml(cand.fileId)}')"
+              />
+            `;
+          } else if (cand.status === "folder") {
+            mediaHtml = `
+              <div class="p-2 text-center space-y-1">
+                <span class="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                  📁 Link thư mục Drive
+                </span>
+                <p class="text-[10px] text-slate-500 leading-snug">
+                  Cần chọn ảnh lẻ từ máy hoặc dán link file trực tiếp
+                </p>
+              </div>
+            `;
+          } else if (cand.status === "hidden_link") {
+            mediaHtml = `
+              <div class="p-2 text-center space-y-1">
+                <span class="inline-block px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                  🔗 File ảnh ẩn link
+                </span>
+                <p class="text-[10px] text-slate-600 font-medium break-all">${escapeHtml(cand.rawText || "avatar.jpg")}</p>
+                <p class="text-[10px] text-slate-500">Nạp file .xlsx để trích xuất</p>
+              </div>
+            `;
+          } else {
+            mediaHtml = `
+              <div class="p-2 text-center space-y-1">
+                <span class="inline-block px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
+                  Chưa nộp ảnh thẻ
+                </span>
+                <p class="text-[10px] text-slate-400">Bấm Chọn ảnh hoặc Dán link</p>
+              </div>
+            `;
+          }
+
+          const card = document.createElement("article");
+          card.className = "candidate-card";
+          card.innerHTML = `
+            <div>
+              <div class="photo-box">${mediaHtml}</div>
+              <div class="text-center mt-1.5 px-0.5">
+                <div class="sbd-text font-extrabold text-[#1a365d] leading-tight" style="font-size: var(--sbd-size);">
+                  SBD ${escapeHtml(cand.sbd)}
+                </div>
+                <div class="name-text font-bold text-slate-900 mt-0.5 leading-snug break-words" style="font-size: var(--name-size);">
+                  ${escapeHtml(cand.name)}
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-1.5 pt-1 border-t border-dashed border-slate-200 space-y-1">
+              <button
+                type="button"
+                data-checked="${cand.present ? "true" : "false"}"
+                onclick="toggleCheckin('${escapeHtml(session.id)}', ${origIdx})"
+                class="checkin-btn w-full py-1 px-1.5 rounded border border-slate-300 bg-slate-50 text-slate-800 flex items-center justify-center gap-1"
+                style="font-size: var(--chk-size);"
+              >
+                <span>${cand.present ? "☑" : "☐"}</span>
+                <span>${cand.present ? "Đã có mặt" : "Có mặt"}</span>
+              </button>
+
+              <div class="no-print flex items-center gap-1">
+                <button
+                  type="button"
+                  onclick="pickLocalPhoto('${escapeHtml(session.id)}', ${origIdx})"
+                  class="flex-1 py-0.5 px-1 rounded text-[10px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer"
+                >
+                  🖼️ Chọn ảnh
+                </button>
+                <button
+                  type="button"
+                  onclick="openLinkModal('${escapeHtml(session.id)}', ${origIdx})"
+                  class="flex-1 py-0.5 px-1 rounded text-[10px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer"
+                >
+                  🔗 Dán link
+                </button>
+              </div>
+            </div>
+          `;
+
+          grid.appendChild(card);
+        });
+
+        container.appendChild(sheet);
+      });
+
+      // Update live stats & progress bar
+      document.getElementById("statTotal").textContent = String(totalCount);
+      document.getElementById("statPhotos").textContent = String(photoCount);
+      document.getElementById("statChecked").textContent = String(checkedCount);
+      document.getElementById("statCheckedTotal").textContent = String(totalCount);
+      const pct = totalCount > 0 ? Math.round((checkedCount / totalCount) * 100) : 0;
+      document.getElementById("checkinProgressBar").style.width = `${pct}%`;
+    }
+
+    function toggleCheckin(sessionId, candidateIdx) {
+      const s = sessions.find(x => x.id === sessionId);
+      if (!s || !s.candidates[candidateIdx]) return;
+      s.candidates[candidateIdx].present = !s.candidates[candidateIdx].present;
+      renderGallery();
+    }
+
+    function resetAttendance() {
+      sessions.forEach(s => s.candidates.forEach(c => { c.present = false; }));
+      renderGallery();
+      showToast("Đã đặt lại toàn bộ trạng thái điểm danh về 0.", "info");
+    }
+
+    function restoreDefaultDemo() {
+      sessions = buildSyntheticDataset();
+      document.getElementById("searchInput").value = "";
+      populateSessionDropdown();
+      document.getElementById("sessionFilter").value = "ALL";
+      renderGallery();
+      showToast("Đã khôi phục bộ dữ liệu giả lập mặc định (2 ca thi, 40 thí sinh).", "info");
+    }
+
+    function pickLocalPhoto(sessionId, candidateIdx) {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.onchange = evt => {
+        const file = evt.target.files && evt.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = e => {
+          const s = sessions.find(x => x.id === sessionId);
+          if (s && s.candidates[candidateIdx]) {
+            const cand = s.candidates[candidateIdx];
+            cand.avatarUri = String(e.target.result || "");
+            cand.fileId = "";
+            cand.folderUrl = "";
+            cand.status = "ok";
+            renderGallery();
+            showToast(`Đã cập nhật ảnh từ máy cho SBD ${cand.sbd} — ${cand.name}.`, "success");
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+      input.click();
+    }
+
+    // =========================================================================
+    // 7. IMPORT FROM PUBLIC GOOGLE SHEETS / GOOGLE DRIVE LINK (JSONP + FALLBACK)
+    // =========================================================================
+    function extractSpreadsheetMeta(rawUrl) {
+      const trimmed = String(rawUrl || "").trim();
+      const idMatch =
+        trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/) ||
+        trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+        trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      const gidMatch = trimmed.match(/[#?&]gid=(\d+)/);
+      return {
+        spreadsheetId: idMatch ? idMatch[1] : "",
+        gid: gidMatch ? gidMatch[1] : ""
+      };
+    }
+
+    function fetchGvizJsonp(spreadsheetId, { gid = "", sheetName = "" } = {}, timeoutMs = 7000) {
+      return new Promise((resolve, reject) => {
+        const cbName = "__examAttendanceGviz_" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+        const script = document.createElement("script");
+        let settled = false;
+
+        const cleanup = () => {
+          if (script.parentNode) script.parentNode.removeChild(script);
+          try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+        };
+
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error("Hết thời gian chờ Google Sheets phản hồi."));
+        }, timeoutMs);
+
+        window[cbName] = function (payload) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          cleanup();
+          resolve(payload);
+        };
+
+        script.onerror = function () {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          cleanup();
+          reject(new Error("Không thể kết nối Google Sheets."));
+        };
+
+        const params = new URLSearchParams({
+          tqx: `out:json;responseHandler:${cbName}`
+        });
+        if (sheetName) {
+          params.set("sheet", sheetName);
+        } else if (gid) {
+          params.set("gid", gid);
+        }
+
+        script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?${params.toString()}`;
+        document.body.appendChild(script);
+      });
+    }
+
+    function parseGvizPayloadToSession(payload, tabLabel) {
+      if (!payload || payload.status !== "ok" || !payload.table || !Array.isArray(payload.table.rows)) {
+        return null;
+      }
+
+      const table = payload.table;
+      const colLabels = (table.cols || []).map(c => (c && c.label ? String(c.label).trim() : ""));
+      let headerLabels = colLabels;
+      let startRow = 0;
+
+      let mapping = detectStrictColumns(headerLabels);
+      if (mapping.colName === -1 || mapping.colLink === -1) {
+        for (let r = 0; r < Math.min(5, table.rows.length); r++) {
+          const rowCells = table.rows[r] && Array.isArray(table.rows[r].c) ? table.rows[r].c : [];
+          const rowVals = rowCells.map(cell => (cell && (cell.v ?? cell.f) !== undefined && (cell.v ?? cell.f) !== null ? String(cell.v ?? cell.f).trim() : ""));
+          const candidateMap = detectStrictColumns(rowVals);
+          if (candidateMap.colName !== -1 && candidateMap.colLink !== -1) {
+            mapping = candidateMap;
+            startRow = r + 1;
+            break;
+          }
+        }
+      }
+
+      if (mapping.colName === -1 || mapping.colLink === -1) {
+        return null;
+      }
+
+      const candidates = [];
+      for (let i = startRow; i < table.rows.length; i++) {
+        const row = table.rows[i];
+        if (!row || !Array.isArray(row.c)) continue;
+
+        const cName = row.c[mapping.colName];
+        const nameVal = cName && (cName.v ?? cName.f) !== undefined && (cName.v ?? cName.f) !== null
+          ? String(cName.v ?? cName.f).trim()
+          : "";
+        if (!nameVal) continue;
+        const normName = normalizeHeader(nameVal);
+        if (normName === "ho ten" || normName === "ho va ten") continue;
+
+        const cSbd = mapping.colSbd !== -1 ? row.c[mapping.colSbd] : null;
+        const rawSbd = cSbd && (cSbd.f ?? cSbd.v) !== undefined && (cSbd.f ?? cSbd.v) !== null
+          ? String(cSbd.f ?? cSbd.v).trim()
+          : String(candidates.length + 1);
+        const sbd = /^\d+$/.test(rawSbd) ? rawSbd.padStart(2, "0") : rawSbd;
+
+        const cLink = row.c[mapping.colLink];
+        const cellV = cLink && cLink.v !== undefined && cLink.v !== null ? String(cLink.v).trim() : "";
+        const cellF = cLink && cLink.f !== undefined && cLink.f !== null ? String(cLink.f).trim() : "";
+        const photoInfo = classifyPhotoValue(cellV, cellF || cellV);
+
+        candidates.push({
+          sbd,
+          name: nameVal.toUpperCase(),
+          gender: "F",
+          status: photoInfo.status,
+          avatarUri: photoInfo.avatarUri,
+          fileId: photoInfo.fileId,
+          folderUrl: photoInfo.folderUrl,
+          rawText: photoInfo.rawText,
+          present: false
+        });
+      }
+
+      if (candidates.length === 0) return null;
+
+      const cleanLabel = cleanSessionLabel(tabLabel) || tabLabel;
+      return {
+        id: `GDRIVE_${cleanLabel.replace(/[^a-zA-Z0-9]/g, "_")}_${Math.floor(Math.random() * 10000)}`,
+        title: cleanLabel.toUpperCase(),
+        shortLabel: cleanLabel,
+        candidates
+      };
+    }
+
+    function buildSessionSignature(session) {
+      return session.candidates
+        .slice(0, 5)
+        .map(c => `${c.sbd}|${c.name}`)
+        .join("||");
+    }
+
+    function parseWorkbookToSessions(wb) {
+      const parsedSessions = [];
+
+      wb.SheetNames.forEach((sheetName, sIdx) => {
+        const normSheet = normalizeHeader(sheetName);
+        if (normSheet.includes("readme") || normSheet.includes("huong dan")) return;
+
+        const ws = wb.Sheets[sheetName];
+        if (!ws || !ws["!ref"]) return;
+        const range = XLSX.utils.decode_range(ws["!ref"]);
+
+        let headerRow = -1;
+        let mapping = null;
+
+        for (let r = range.s.r; r <= Math.min(range.s.r + 5, range.e.r); r++) {
+          const headers = [];
+          for (let c = range.s.c; c <= range.e.c; c++) {
+            const cell = ws[XLSX.utils.encode_cell({ r, c })];
+            headers.push(cell && cell.v !== undefined ? String(cell.v).trim() : "");
+          }
+          const m = detectStrictColumns(headers);
+          if (m.colName !== -1 && m.colLink !== -1) {
+            headerRow = r;
+            mapping = m;
+            break;
+          }
+        }
+
+        if (headerRow === -1 || !mapping) return;
+
+        const candidates = [];
+        for (let r = headerRow + 1; r <= range.e.r; r++) {
+          const cName = ws[XLSX.utils.encode_cell({ r, c: range.s.c + mapping.colName })];
+          const nameVal = cName && cName.v !== undefined ? String(cName.v).trim() : "";
+          if (!nameVal) continue;
+
+          const cSbd = mapping.colSbd !== -1 ? ws[XLSX.utils.encode_cell({ r, c: range.s.c + mapping.colSbd })] : null;
+          const rawSbd = cSbd && cSbd.v !== undefined ? String(cSbd.v).trim() : String(candidates.length + 1);
+          const sbd = /^\d+$/.test(rawSbd) ? rawSbd.padStart(2, "0") : rawSbd;
+
+          let targetUrl = "";
+          let displayText = "";
+          const cLink = ws[XLSX.utils.encode_cell({ r, c: range.s.c + mapping.colLink })];
+          if (cLink) {
+            if (cLink.v !== undefined && cLink.v !== null) displayText = String(cLink.v).trim();
+            if (cLink.l && cLink.l.Target) {
+              targetUrl = String(cLink.l.Target).trim();
+            } else if (cLink.f) {
+              const fm = String(cLink.f).match(/https?:\/\/[^"'\s,)]+/i);
+              if (fm) targetUrl = fm[0].trim();
+            } else if (/^https?:\/\//i.test(displayText)) {
+              targetUrl = displayText;
+            }
+          }
+
+          const photoInfo = classifyPhotoValue(targetUrl, displayText);
+
+          candidates.push({
+            sbd,
+            name: nameVal.toUpperCase(),
+            gender: "F",
+            status: photoInfo.status,
+            avatarUri: photoInfo.avatarUri,
+            fileId: photoInfo.fileId,
+            folderUrl: photoInfo.folderUrl,
+            rawText: photoInfo.rawText,
+            present: false
+          });
+        }
+
+        if (candidates.length > 0) {
+          const cleanLabel = cleanSessionLabel(sheetName) || sheetName;
+          parsedSessions.push({
+            id: `UPLOAD_${sIdx}_${cleanLabel.replace(/[^a-zA-Z0-9]/g, "_")}`,
+            title: cleanLabel.toUpperCase(),
+            shortLabel: cleanLabel,
+            candidates
+          });
+        }
+      });
+
+      return parsedSessions;
+    }
+
+    async function importFromGoogleDriveLink() {
+      const inputEl = document.getElementById("driveLinkInput");
+      const submitBtn = document.getElementById("driveImportSubmitBtn");
+      const rawUrl = inputEl.value.trim();
+
+      if (!rawUrl) {
+        showToast("Vui lòng dán link Google Sheets hoặc Google Drive công khai.", "warning");
+        inputEl.focus();
+        return;
+      }
+
+      const { spreadsheetId, gid } = extractSpreadsheetMeta(rawUrl);
+      if (!spreadsheetId) {
+        showToast("Không nhận diện được mã file Google Sheets / Google Drive trong đường link.", "warning");
+        return;
+      }
+
+      const origText = submitBtn.innerHTML;
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = `<span>⏳</span><span>Đang tải...</span>`;
+
+      try {
+        const collected = [];
+        const seenSignatures = new Set();
+
+        const addUniqueSession = sess => {
+          if (!sess || !sess.candidates.length) return;
+          const sig = buildSessionSignature(sess);
+          if (!seenSignatures.has(sig)) {
+            seenSignatures.add(sig);
+            collected.push(sess);
+          }
+        };
+
+        // 1. Chạy song song dò tên tab ca thi (JSONP) và tải tab theo gid (nếu có)
+        const gidPromise = gid
+          ? fetchGvizJsonp(spreadsheetId, { gid })
+              .then(payload => parseGvizPayloadToSession(payload, `Tab gid=${gid}`))
+              .catch(() => null)
+          : Promise.resolve(null);
+
+        const probeTasks = PROBE_TAB_NAMES.map(async tabName => {
+          try {
+            const payload = await fetchGvizJsonp(spreadsheetId, { sheetName: tabName }, 6000);
+            return parseGvizPayloadToSession(payload, tabName);
+          } catch (e) {
+            return null;
+          }
+        });
+
+        const [gidSession, probeResults] = await Promise.all([
+          gidPromise,
+          Promise.all(probeTasks)
+        ]);
+
+        // 2. Ưu tiên thêm các tab có tên thật trước, sau đó mới thêm gidSession nếu chưa trùng
+        probeResults.forEach(addUniqueSession);
+        addUniqueSession(gidSession);
+
+        // Nếu chưa có kết quả nào và không có gid, thử tab mặc định đầu tiên
+        if (collected.length === 0 && !gid) {
+          try {
+            const defaultPayload = await fetchGvizJsonp(spreadsheetId, {});
+            addUniqueSession(parseGvizPayloadToSession(defaultPayload, "Danh sách thí sinh"));
+          } catch (e) {
+            // Chuyển sang fallback fetch
+          }
+        }
+
+        // 3. Fallback: nếu JSONP không lấy được dữ liệu, thử fetch export?format=xlsx rồi export?format=csv
+        if (collected.length === 0) {
+          try {
+            const xlsxResp = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/export?format=xlsx`);
+            if (xlsxResp.ok) {
+              const buf = await xlsxResp.arrayBuffer();
+              const wb = XLSX.read(new Uint8Array(buf), { type: "array" });
+              parseWorkbookToSessions(wb).forEach(addUniqueSession);
+            }
+          } catch (e) {
+            // Tiếp tục thử CSV fallback
+          }
+        }
+
+        if (collected.length === 0) {
+          try {
+            const csvUrl = gid
+              ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/export?format=csv&gid=${encodeURIComponent(gid)}`
+              : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/export?format=csv`;
+            const csvResp = await fetch(csvUrl);
+            if (csvResp.ok) {
+              const csvText = await csvResp.text();
+              const wb = XLSX.read(csvText, { type: "string" });
+              parseWorkbookToSessions(wb).forEach(addUniqueSession);
+            }
+          } catch (e) {
+            // Không lấy được qua fetch
+          }
+        }
+
+        if (collected.length === 0) {
+          showToast(
+            "Không tìm thấy dữ liệu thí sinh hợp lệ. Hãy kiểm tra file đã bật chia sẻ công khai (Viewer) và có cột Họ tên + Link ảnh.",
+            "warning"
+          );
+          return;
+        }
+
+        sessions = collected;
+        populateSessionDropdown();
+        document.getElementById("sessionFilter").value = "ALL";
+        document.getElementById("searchInput").value = "";
+        renderGallery();
+        closeDriveImportModal();
+
+        const totalCand = sessions.reduce((a, s) => a + s.candidates.length, 0);
+        const readyPhotos = sessions.reduce((a, s) => a + s.candidates.filter(hasPhotoReady).length, 0);
+        showToast(
+          `Đã nạp từ Google Drive: ${sessions.length} ca thi, ${totalCand} thí sinh (${readyPhotos} ảnh sẵn sàng).`,
+          "success"
+        );
+      } catch (err) {
+        showToast("Lỗi khi tải dữ liệu từ Google Drive: " + (err.message || "Không xác định"), "warning");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = origText;
+      }
+    }
+
+    // =========================================================================
+    // 8. GENERATE & DOWNLOAD SAMPLE .XLSX WITH HIDDEN HYPERLINKS (SHEETJS)
+    // =========================================================================
+    function downloadSampleExcel() {
+      try {
+        const wb = XLSX.utils.book_new();
+        const demoSessions = buildSyntheticDataset();
+
+        const sheetSpecs = [
+          { name: "Ca Sang (16 TS)", data: demoSessions[0].candidates, seedOffset: 1 },
+          { name: "Ca Chieu (24 TS)", data: demoSessions[1].candidates, seedOffset: 20 }
+        ];
+
+        sheetSpecs.forEach(spec => {
+          const aoa = [["STT", "SBD", "Ho ten", "Link anh"]];
+          spec.data.forEach((cand, idx) => {
+            let displayVal = "";
+            if (cand.status === "missing") {
+              displayVal = "";
+            } else if (cand.status === "folder") {
+              displayVal = "https://drive.google.com/drive/folders/demo-folder-sbd12";
+            } else {
+              // Simulated hidden hyperlink: display text is just the filename!
+              displayVal = `Anh_the_SBD_${cand.sbd}.jpg`;
+            }
+            aoa.push([idx + 1, cand.sbd, cand.name, displayVal]);
+          });
+
+          const ws = XLSX.utils.aoa_to_sheet(aoa);
+          ws["!cols"] = [{ wch: 6 }, { wch: 8 }, { wch: 26 }, { wch: 36 }];
+
+          // Attach hidden cell hyperlinks (cell.l.Target) so reviewers can test XML hyperlink extraction
+          spec.data.forEach((cand, idx) => {
+            const rowNum = idx + 2; // 1-indexed, row 1 is header
+            const cellRef = `D${rowNum}`;
+            if (cand.status !== "missing" && cand.status !== "folder" && ws[cellRef]) {
+              ws[cellRef].l = {
+                Target: `https://demo.examattendance.local/avatar/${spec.seedOffset + idx}/${cand.gender}`,
+                Tooltip: "Simulated hidden hyperlink for ExamAttendance MVP"
+              };
+            }
+          });
+
+          XLSX.utils.book_append_sheet(wb, ws, spec.name);
+        });
+
+        XLSX.writeFile(wb, "ExamAttendance_Mau_Du_Lieu.xlsx");
+        showToast("Đã tải file ExamAttendance_Mau_Du_Lieu.xlsx! Bạn có thể bấm 'Nạp file Excel' để kiểm thử ngay.", "success");
+      } catch (err) {
+        showToast("Không thể tạo file Excel mẫu: " + (err.message || "Lỗi không xác định"), "warning");
+      }
+    }
+
+    // =========================================================================
+    // 9. PARSE UPLOADED .XLSX / .CSV (PLAIN URLS, HIDDEN HYPERLINKS, FORMULAS)
+    // =========================================================================
+    document.getElementById("excelUploadInput").addEventListener("change", function (event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function (evt) {
+        try {
+          const wb = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
+          const parsedSessions = parseWorkbookToSessions(wb);
+
+          if (parsedSessions.length === 0) {
+            showToast(`Không tìm thấy cột "Ho ten" và "Link anh" hợp lệ trong file "${file.name}".`, "warning");
+            return;
+          }
+
+          sessions = parsedSessions;
+          populateSessionDropdown();
+          document.getElementById("sessionFilter").value = "ALL";
+          document.getElementById("searchInput").value = "";
+          renderGallery();
+
+          const total = sessions.reduce((a, s) => a + s.candidates.length, 0);
+          const ready = sessions.reduce((a, s) => a + s.candidates.filter(hasPhotoReady).length, 0);
+          showToast(`Đã nạp "${file.name}": ${sessions.length} ca thi, ${total} thí sinh (${ready} ảnh sẵn sàng).`, "success");
+        } catch (err) {
+          showToast("Lỗi đọc file Excel/CSV: " + (err.message || "Định dạng không hỗ trợ"), "warning");
+        } finally {
+          event.target.value = "";
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    // =========================================================================
+    // 10. INITIALIZATION
+    // =========================================================================
+    window.addEventListener("DOMContentLoaded", function () {
+      populateSessionDropdown();
+      applyGridLayout();
+      renderGallery();
+    });
+  </script>
+</body>
+</html>
